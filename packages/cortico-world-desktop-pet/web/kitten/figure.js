@@ -65,7 +65,7 @@ const INK = '#2a2346';
 // ear, the lowest thought bubble, the sweat drop, the anger sign, the ! and the ?
 const MARK = { orbit: toLogo(672, 315), orbitR: [284 * SCALE, 46 * SCALE], listen: toLogo(1053, 655), think: toLogo(1026, 380), sweat: toLogo(971, 536), anger: toLogo(952, 416), sign: toLogo(1044, 288) };
 /** The whale's marks round the head, at the whale's sizes, in logo units; the head carries them. */
-function drawMarks(fc, t, facing) {
+function drawMarks(fc, t, facing, accent = ACCENT) {
   let s = '';
   const upright = (x, y) => `translate(${f1(x)} ${f1(y)}) scale(${facing < 0 ? -1 : 1} 1)`;
   if (fc.orbit) {
@@ -77,13 +77,13 @@ function drawMarks(fc, t, facing) {
   if (fc.listen) {
     for (let i = 0; i < 3; i++) {
       const p = (t * .9 + i / 3) % 1, r = 36 - 24 * p, [cx, cy] = MARK.listen;
-      s += `<path fill="none" stroke="${ACCENT}" stroke-width="5" stroke-linecap="round" opacity="${f1(Math.sin(Math.PI * p))}" d="M${f1(cx + r * Math.cos(-.55))} ${f1(cy + r * Math.sin(-.55))}A${f1(r)} ${f1(r)} 0 0 1 ${f1(cx + r * Math.cos(.55))} ${f1(cy + r * Math.sin(.55))}"/>`;
+      s += `<path fill="none" stroke="${accent}" stroke-width="5" stroke-linecap="round" opacity="${f1(Math.sin(Math.PI * p))}" d="M${f1(cx + r * Math.cos(-.55))} ${f1(cy + r * Math.sin(-.55))}A${f1(r)} ${f1(r)} 0 0 1 ${f1(cx + r * Math.cos(.55))} ${f1(cy + r * Math.sin(.55))}"/>`;
     }
   }
   if (fc.think) {
     for (let i = 0; i < 3; i++) {
       const k = (t * .8 + i / 3) % 1;
-      s += `<circle fill="#f3f0ff" stroke="${ACCENT}" stroke-width="3" cx="${f1(MARK.think[0] + 10 * i)}" cy="${f1(MARK.think[1] - 20 * i - 6 * k)}" r="${4 + 3 * i}" opacity="${f1(.4 + .6 * Math.sin(Math.PI * k))}"/>`;
+      s += `<circle fill="#f3f0ff" stroke="${accent}" stroke-width="3" cx="${f1(MARK.think[0] + 10 * i)}" cy="${f1(MARK.think[1] - 20 * i - 6 * k)}" r="${4 + 3 * i}" opacity="${f1(.4 + .6 * Math.sin(Math.PI * k))}"/>`;
     }
   }
   if (fc.sweat) {
@@ -107,29 +107,58 @@ function node(parent, tag, attrs = {}) {
   return n;
 }
 
-export async function createKittenBody(_base, { model, scheme, kit, host, asset, loadImage }) {
+function loadImage(url) {
+  return new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = String(url); });
+}
+
+/**
+ * Loads the model and textures; resolves to a figure object for the kit's `opts.figure` (createPet, createBody).
+ * `opts.scheme` picks a colour scheme (model.schemes); `opts.model`, `opts.asset`, `opts.loadImage` and `opts.kit`
+ * are passed by the figure frame (figure-frame.js) and fall back to this directory's own files and ../kit/body.js.
+ */
+export async function createKittenFigure(base = new URL('./', import.meta.url), opts = {}) {
+  const kit = opts.kit ?? await import('../kit/body.js');
+  const model = opts.model || await (await fetch(new URL('model.json', base))).json();
+  const asset = opts.asset || (p => new URL(p, base));
+  const load = opts.loadImage || loadImage;
+  // a colour scheme is another set of the textures that carry colour (model.json `schemes`), over the same geometry:
+  // the original's are in tex/, another scheme's in schemes/<id>/tex/, as the built-in whale keeps hers
+  const schemes = model.schemes ?? [{ id: 'original' }];
+  const schemeOf = id => schemes.find(sc => sc.id === String(id ?? '').split('-')[0]) ?? schemes[0];
+  let current = schemeOf(opts.scheme), asked = 0, stale = false, covered = 0;
+  const ownOf = sc => new Set(sc.tex ?? []);
+  const hrefFor = (sc, k, own = ownOf(sc)) => asset(own.has(k) ? `schemes/${sc.id}/tex/${k}.png` : `tex/${k}.png`);
+  const loaded = new Map();
+  const ensure = href => {
+    const key = String(href);
+    let p = loaded.get(key);
+    if (!p) {
+      p = load(href).catch(err => { loaded.delete(key); throw err; });
+      loaded.set(key, p);
+    }
+    return p;
+  };
+  const initOwn = ownOf(current);
   const textures = await Promise.all(Object.entries({ ...model.parts, ...model.features }).map(async ([id, rect]) => {
-    const href = asset(`tex/${id}.png`);
-    await loadImage(href);
+    const href = hrefFor(current, id, initOwn);
+    await ensure(href);
     return [id, { rect, href }];
   }));
   const byId = Object.fromEntries(textures);
+  const partKeys = Object.keys(byId);
   for (const [id, pivot] of Object.entries(model.pivots ?? {})) byId[id].pivot = pivot;
   byId.eyes = model.eyes;
   byId.ink = model.mouthInk;
   const legPivots = [byId['leg-near'].rect[0] + 59 + LEG_DX[0], byId['leg-far'].rect[0] + 60 + LEG_DX[1]];
   let drawing;
-  // a colour scheme is another set of the textures that carry colour (model.json `schemes`), over the same geometry:
-  // the original's are in tex/, another scheme's in schemes/<id>/tex/, as the built-in whale keeps hers
-  const schemes = model.schemes ?? [{ id: 'original' }];
-  const schemeOf = id => schemes.find(sc => sc.id === String(id ?? '').split('-')[0]) ?? schemes[0];
-  let current = schemes[0], asked = 0, stale = false, covered = 0;
   const covers = [];
   async function setScheme(id) {
     const turn = ++asked;
-    const next = schemeOf(id), own = new Set(next.tex ?? []);
-    const hrefs = Object.fromEntries(Object.keys(byId).filter(k => byId[k]?.rect).map(k => [k, asset(own.has(k) ? `schemes/${next.id}/tex/${k}.png` : `tex/${k}.png`)]));
-    await Promise.all([...own].map(k => loadImage(hrefs[k])));
+    const next = schemeOf(id);
+    if (next === current) return;
+    const own = ownOf(next);
+    const hrefs = Object.fromEntries(partKeys.map(k => [k, hrefFor(next, k, own)]));
+    await Promise.all(Object.values(hrefs).map(ensure));
     // a scheme asked for after this one has the say, whichever finishes loading first
     if (turn !== asked) return;
     for (const [k, href] of Object.entries(hrefs)) byId[k].href = href;
@@ -180,7 +209,22 @@ export async function createKittenBody(_base, { model, scheme, kit, host, asset,
   const chin = toLogo(0, byId.face.rect[1] + byId.face.rect[3] + 8)[1];
   const figure = {
     get colors() { return { z: current.accent ?? ACCENT }; },
+    get scheme() { return current.id; },
+    schemes,
+    model,
     setScheme,
+    preload: () => Promise.all(schemes.flatMap(sc => {
+      const own = ownOf(sc);
+      return (sc.tex ?? partKeys).map(k => ensure(hrefFor(sc, k, own)));
+    })),
+    dispose() {
+      drawing?.rig.remove();
+      for (const old of covers.splice(0)) old.remove();
+      drawing = null;
+      stale = false;
+      covered = 0;
+      ease_.lastT = null;
+    },
     extent: [Math.min(hx0, tx0), hy0, hx1, 256],
     // head, body and feet: middles and radii in master px
     hits: [[...toLogo(650, 590), 303 * SCALE], [...toLogo(625, 1010), 202 * SCALE], [...toLogo(600, 1260), 119 * SCALE]],
@@ -304,10 +348,14 @@ export async function createKittenBody(_base, { model, scheme, kit, host, asset,
         leg.setAttribute('transform', `${translate(LEG_DX[i], lift)} ${rot(a, legPivots[i] - LEG_DX[i], HIP_Y)} translate(0 ${sole}) scale(1 ${give.toFixed(4)}) translate(0 ${-sole})`);
       });
       drawing.face(fc, { ...frame, pitch: ease_.pitch + nod / 8 * .6 });
-      const marks = drawMarks(fc, t, frame.facing || 1);
+      const marks = drawMarks(fc, t, frame.facing || 1, current.accent ?? ACCENT);
       if (marks !== drawing.fxWas) { drawing.fx.innerHTML = marks; drawing.fxWas = marks; }
     },
   };
-  if (scheme) await setScheme(scheme);
-  return kit.createBody(host, { figure });
+  return figure;
+}
+
+/** The kitten pack's entry (figure.json): her body for the figure frame, the kit's body drawn by her figure. */
+export async function createKittenBody(base, opts) {
+  return opts.kit.createBody(opts.host, { figure: await createKittenFigure(base, opts) });
 }
