@@ -8,6 +8,7 @@ export const S: Partial<typeof en> = {
   traceHint: 'Die Seite „Konsole“ im erweiterten Modus: Kontext, Tool-Aufrufe und Rohereignisse',
   placeholder: (bot: string) => `Nachricht an ${bot}…`,
   connecting: 'Verbinde…',
+  sendDisconnected: 'Nachricht nicht gesendet. Sende sie erneut, sobald die Verbindung wieder steht.',
   empty: (bot: string) => `Noch nichts zu ${bot} gesagt.`,
   older: 'Früher',
   jumpBottom: '↓ Nach unten',
@@ -35,6 +36,8 @@ export const S: Partial<typeof en> = {
   computer: 'Bedient den Computer',
   steps: (n: number) => `${n} ${n === 1 ? 'Schritt' : 'Schritte'}`,
   things: (n: number) => `${n} ${n === 1 ? 'Schritt' : 'Schritte'} erledigt`,
+  runs: (n: number) => `${n} Aktionen nacheinander`,
+  runsMine: (n: number) => `Du hast ${n} Aktionen nacheinander ausgeführt`,
   seconds: (s: number) => `${s} s`,
   imagesUnseen: (bot: string) => `Das aktuelle Modell kann keine Bilder sehen; ${bot} erfährt nur, wie viele du geschickt hast.`,
   touch: (t: Touch, b: string): string => {
